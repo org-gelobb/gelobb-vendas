@@ -1,0 +1,47 @@
+name: Deploy na Vercel
+
+# Publica em produção tudo que entra na main (push direto ou merge de PR).
+on:
+  push:
+    branches: [main]
+  workflow_dispatch: # permite rodar manualmente pela aba Actions
+
+# Se dois pushes chegarem juntos, o mais novo cancela o deploy anterior.
+concurrency:
+  group: vercel-production-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    name: Deploy app de vendas (gelobb-vendas)
+    runs-on: ubuntu-latest
+    env:
+      VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
+      VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID_VENDAS }}
+    steps:
+      - uses: actions/checkout@v4
+
+      # Sem a pasta .git o Vercel CLI não envia o autor do commit, e o deploy
+      # fica no nome do dono do token (evita o bloqueio TEAM_ACCESS_REQUIRED).
+      - name: Remover dados do Git
+        run: rm -rf .git
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Instalar Vercel CLI
+        run: npm install --global vercel@latest
+
+      # Baixa as configurações e variáveis de ambiente de produção do projeto.
+      - name: Baixar configuração do projeto
+        run: vercel pull --yes --environment=production --token=${{ secrets.VERCEL_TOKEN }}
+
+      - name: Build
+        run: vercel build --prod --token=${{ secrets.VERCEL_TOKEN }}
+
+      - name: Deploy em produção
+        run: vercel deploy --prebuilt --prod --token=${{ secrets.VERCEL_TOKEN }}

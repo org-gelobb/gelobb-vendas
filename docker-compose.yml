@@ -1,0 +1,9 @@
+# Uso local: docker compose up --build
+# App de vendas em http://localhost:3001
+services:
+  vendas:
+    build: { context: ., dockerfile: docker/Dockerfile }
+    env_file: [{ path: .env, required: false }]
+    environment: { PORT: 3000, APP_ROOT: /site, NODE_PATH: /app/node_modules }
+    volumes: ["./:/site:ro", "./docker:/app/docker:ro"]
+    ports: ["127.0.0.1:3001:3000"]
