@@ -13,17 +13,21 @@
   const money = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' });
   const $ = id => document.getElementById(id);
 
-  const screens = ['screenLoading', 'screenWho', 'screenPin', 'screenSale', 'screenDone'].map($);
+  const screens = ['screenLoading', 'screenWho', 'screenPin', 'screenSale', 'screenDone', 'screenDay'].map($);
   const el = {
     peopleList: $('peopleList'), whoStatus: $('whoStatus'),
     pinBack: $('pinBack'), pinAvatar: $('pinAvatar'), pinName: $('pinName'),
     pinDots: $('pinDots'), pinStatus: $('pinStatus'), keypad: $('keypad'), pinSubmit: $('pinSubmit'),
-    sellerAvatar: $('sellerAvatar'), sellerName: $('sellerName'), todaySummary: $('todaySummary'), logoutButton: $('logoutButton'),
+    sellerAvatar: $('sellerAvatar'), sellerName: $('sellerName'), todaySummary: $('todaySummary'), todaySummaryText: $('todaySummaryText'), logoutButton: $('logoutButton'),
+    dayCashLabel: $('dayCashLabel'), dayDelivered: $('dayDelivered'),
     saleForm: $('saleForm'), address: $('addressInput'), portaria: $('portariaToggle'),
     notes: $('notesInput'), date: $('dateInput'), more: document.querySelector('.more'),
     saleStatus: $('saleStatus'), saleSummary: $('saleSummary'), totalValue: $('totalValue'), nextButton: $('nextButton'),
     doneHeading: $('doneHeading'), doneSheet: $('doneSheet'), doneReview: $('doneReview'),
-    todayTiles: $('todayTiles'), todayCount: $('todayCount'), todayTotal: $('todayTotal'), newSaleButton: $('newSaleButton'),
+    todayTiles: $('todayTiles'), todayCount: $('todayCount'), todayTotal: $('todayTotal'), todayCash: $('todayCash'), newSaleButton: $('newSaleButton'),
+    doneDayButton: $('doneDayButton'), dayBack: $('dayBack'), dayHeading: $('dayHeading'), dayDate: $('dayDate'), dayQueue: $('dayQueue'),
+    dayError: $('dayError'), dayContent: $('dayContent'), dayCash: $('dayCash'), dayStatus: $('dayStatus'), dayList: $('dayList'),
+    dayHistory: $('dayHistory'), dayNewSale: $('dayNewSale'),
     doneMark: document.querySelector('.done-mark'), syncBar: $('syncBar'), syncText: $('syncText')
   };
   const products = {
@@ -36,6 +40,8 @@
   let pin = '';
   let clientRef = newRef();
   let submitting = false;
+  // Último fechamento recebido do servidor: { today, history } (null sem internet).
+  let dayData = null;
 
   // ---------- Utilidades ----------
   function readSession() {
@@ -194,6 +200,7 @@
   function writeQueue(queue) {
     writeJson(QUEUE_KEY, queue);
     renderSyncBar();
+    if (!screens[5].hidden) renderDay();
   }
 
   function updateQueued(clientRefValue, changes) {
@@ -225,7 +232,7 @@
       removeQueued(item.clientRef);
       if (item.sale.iceQty) rememberPrice('ice', item.sale.iceUnit);
       if (item.sale.waterQty) rememberPrice('water', item.sale.waterUnit);
-      if (session && session.employee.id === item.employee.id) renderToday(data.today);
+      if (session && session.employee.id === item.employee.id) renderToday(data.today, data.history);
       return { ok: true, data };
     } catch (error) {
       if (error.offline) return { offline: true };
@@ -237,7 +244,9 @@
         }
         return { needsLogin: true, error };
       }
-      updateQueued(item.clientRef, { error: error.message });
+      // 409 = o dia da venda já foi conferido pelo admin. A venda é de dinheiro recebido:
+      // nunca oferecer descartar; ela fica guardada até o admin reabrir o dia.
+      updateQueued(item.clientRef, { error: error.message, closed: error.status === 409 });
       return { failed: true, error };
     }
   }
@@ -269,6 +278,11 @@
     }
     failed.forEach(item => {
       const total = money.format(saleTotal(item.sale));
+      if (item.closed) {
+        const text = `Venda de ${formatDate(item.sale.saleDate)} (${item.employee.name}, ${total}) não foi aceita:\n${item.error}\n\nEla continua guardada no celular. Depois que o admin reabrir o dia, toque em OK para enviar de novo.`;
+        if (window.confirm(text)) updateQueued(item.clientRef, { error: '', closed: false });
+        return;
+      }
       const text = `Venda de ${formatDate(item.sale.saleDate)} (${item.employee.name}, ${total}) não foi aceita:\n${item.error}\n\nOK = descartar esta venda · Cancelar = manter na fila e tentar de novo`;
       if (window.confirm(text)) removeQueued(item.clientRef);
       else updateQueued(item.clientRef, { error: '' });
@@ -390,7 +404,7 @@
         // Vendas guardadas com uma sessão antiga deste funcionário passam a usar a nova.
         writeQueue(readQueue().map(item => item.employee.id === data.employee.id ? { ...item, token: data.token, needsLogin: false } : item));
       }
-      startSale(data.today);
+      startSale(data.today, data.history);
       flushQueue();
     } catch (error) {
       el.pinStatus.textContent = error.message;
@@ -431,19 +445,158 @@
     logout();
   });
 
-  function renderToday(today) {
+  const plural = (count, one, many) => `${count} ${count === 1 ? one : many}`;
+  const STATUS_TEXT = { pendente: 'Aguardando conferência', conferido: 'Conferido pelo admin', diferenca: 'Conferido com diferença' };
+
+  // Texto da situação do dia, com o valor da diferença quando houver.
+  function closingText(closing) {
+    if (!closing) return '';
+    if (closing.status === 'pendente') return closing.reopened ? 'Corrigido pelo admin · aguardando nova conferência' : STATUS_TEXT.pendente;
+    if (closing.status === 'conferido') return STATUS_TEXT.conferido;
+    const amount = money.format(Math.abs(closing.difference));
+    return closing.difference < 0 ? `Faltaram ${amount} na conferência` : `Sobraram ${amount} na conferência`;
+  }
+
+  function renderToday(today, history) {
+    dayData = today ? { today, history: Array.isArray(history) ? history : [] } : null;
     if (!today) {
       el.todayTiles.hidden = true;
-      el.todaySummary.textContent = 'Sem internet';
+      el.todaySummaryText.textContent = 'Sem internet agora';
+      el.todaySummary.classList.remove('is-closed');
       return;
     }
-    el.todaySummary.textContent = today.count
-      ? `Hoje: ${today.count} ${today.count === 1 ? 'venda' : 'vendas'}`
-      : 'Hoje: nenhuma venda';
-    el.todayCount.textContent = String(today.count || 0);
+    // Dia já conferido (ou reaberto pelo admin): avisa antes de preencher a venda.
+    const closed = today.closing && (today.closing.status !== 'pendente' || today.closing.reopened);
+    el.todaySummary.classList.toggle('is-closed', Boolean(closed));
+    el.todaySummaryText.textContent = closed
+      ? 'Hoje já foi fechado pelo admin. Vendas de hoje: fale com ele.'
+      : today.count
+        ? `Hoje: ${plural(today.count, 'venda', 'vendas')} · ${money.format(today.cash || 0)} em dinheiro`
+        : 'Hoje: nenhuma venda';
+    el.todayCount.textContent = plural(today.count || 0, 'venda', 'vendas');
     el.todayTotal.textContent = money.format(today.total || 0);
+    el.todayCash.textContent = money.format(today.cash || 0);
     el.todayTiles.hidden = false;
+    if (!screens[5].hidden) renderDay();
   }
+
+  // Vendas deste funcionário que ainda estão só no celular.
+  function queuedForMe() {
+    return session ? readQueue().filter(item => item.employee.id === session.employee.id) : [];
+  }
+
+  function dayRow(label, value, note) {
+    const row = document.createElement('div');
+    const dt = document.createElement('dt');
+    dt.textContent = label;
+    const dd = document.createElement('dd');
+    dd.textContent = value;
+    if (note) {
+      const small = document.createElement('span');
+      small.className = 'day-note';
+      small.textContent = note;
+      dd.append(small);
+    }
+    row.append(dt, dd);
+    return row;
+  }
+
+  // closing null = dia sem vendas: não há nada para conferir.
+  function statusBadge(closing) {
+    const badge = document.createElement('span');
+    badge.className = `day-status is-${closing ? closing.status : 'vazio'}`;
+    badge.textContent = closing ? closingText(closing) : 'Nenhuma venda para conferir';
+    return badge;
+  }
+
+  function renderDay() {
+    const queued = queuedForMe();
+    const refused = queued.filter(item => item.closed).length;
+    const waiting = queued.length - refused;
+    const warnings = [];
+    if (refused) warnings.push(`${plural(refused, 'venda guardada no celular foi recusada', 'vendas guardadas no celular foram recusadas')} porque o dia já foi fechado. Fale com o admin.`);
+    if (waiting) warnings.push(`${plural(waiting, 'venda ainda não foi enviada', 'vendas ainda não foram enviadas')}. O fechamento está incompleto até elas serem enviadas.`);
+    el.dayQueue.hidden = warnings.length === 0;
+    el.dayQueue.textContent = warnings.join(' ');
+    if (!dayData) {
+      el.dayContent.hidden = true;
+      el.dayDate.textContent = formatDate(todayIso());
+      el.dayError.textContent = 'Sem internet. O fechamento aparece quando a conexão voltar.';
+      return;
+    }
+    const { today, history } = dayData;
+    el.dayError.textContent = '';
+    el.dayContent.hidden = false;
+    el.dayDate.textContent = `Hoje, ${formatDate(today.date)}`;
+    el.dayCash.textContent = money.format(today.cash || 0);
+    // Depois da conferência o dinheiro já foi entregue: mostra quanto, em vez de "a devolver".
+    const confirmed = today.closing && today.closing.status !== 'pendente';
+    el.dayCashLabel.textContent = confirmed ? 'Dinheiro do dia' : 'Dinheiro a devolver';
+    el.dayDelivered.hidden = !confirmed;
+    el.dayDelivered.textContent = confirmed ? `Você entregou ${money.format(today.closing.deliveredCash)}` : '';
+    const status = statusBadge(today.count || confirmed || today.closing.reopened ? today.closing : null);
+    status.id = 'dayStatus';
+    el.dayStatus.replaceWith(status);
+    el.dayStatus = status;
+
+    const by = today.byPayment || {};
+    const line = code => {
+      const entry = by[code] || { count: 0, total: 0 };
+      return [money.format(entry.total), entry.count ? plural(entry.count, 'venda', 'vendas') : ''];
+    };
+    el.dayList.replaceChildren(
+      dayRow('Dinheiro', ...line('dinheiro')),
+      dayRow('PIX', ...line('pix')),
+      dayRow('Cartão', ...line('cartao')),
+      dayRow('Boleto', ...line('boleto')),
+      dayRow('Á receber', ...line('a_receber')),
+      dayRow('Total do dia', money.format(today.total || 0), plural(today.count || 0, 'venda', 'vendas'))
+    );
+    el.dayList.lastElementChild.classList.add('day-total');
+
+    el.dayHistory.replaceChildren();
+    if (!history.length) {
+      const empty = document.createElement('li');
+      empty.className = 'day-empty';
+      empty.textContent = 'Nenhuma venda nos últimos 7 dias.';
+      el.dayHistory.append(empty);
+      return;
+    }
+    history.forEach(day => {
+      const item = document.createElement('li');
+      const top = document.createElement('div');
+      top.className = 'day-history-top';
+      const date = document.createElement('strong');
+      date.textContent = formatDate(day.date);
+      const cash = document.createElement('span');
+      const delivered = day.closing.status !== 'pendente' ? ` · entregue ${money.format(day.closing.deliveredCash)}` : '';
+      cash.textContent = `${money.format(day.cash || 0)} em dinheiro${delivered}`;
+      top.append(date, cash);
+      item.append(top, statusBadge(day.closing));
+      el.dayHistory.append(item);
+    });
+  }
+
+  function showDay() {
+    renderDay();
+    show(screens[5]);
+    el.dayHeading.focus();
+    // Atualiza em segundo plano (o admin pode ter conferido desde a última venda).
+    api('GET', '?view=me')
+      .then(data => renderToday(data.today, data.history))
+      .catch(() => {});
+  }
+
+  function backToSale() {
+    show(screens[3]);
+  }
+  el.todaySummary.addEventListener('click', showDay);
+  el.doneDayButton.addEventListener('click', showDay);
+  el.dayBack.addEventListener('click', backToSale);
+  el.dayNewSale.addEventListener('click', () => {
+    resetSale();
+    show(screens[3]);
+  });
 
   // ---------- Venda ----------
   function payment() {
@@ -634,11 +787,11 @@
     window.scrollTo(0, 0);
   }
 
-  function startSale(today) {
+  function startSale(today, history) {
     const name = session.employee.name;
     paintAvatar(el.sellerAvatar, name);
     el.sellerName.textContent = name;
-    renderToday(today);
+    renderToday(today, history);
     resetSale();
     show(screens[3]);
   }
@@ -708,6 +861,7 @@
       } else {
         removeQueued(clientRef);
         el.saleStatus.textContent = `${result.error.message} A venda ainda não foi registrada.`;
+        el.saleStatus.scrollIntoView({ block: 'center', behavior: 'smooth' });
       }
     } finally {
       submitting = false;
@@ -728,7 +882,7 @@
         ? `Já está na planilha (${data.sale.sheetTab || 'aba do mês'}).`
         : 'Venda salva. A planilha será atualizada pelo administrador.';
     if (offline) el.todayTiles.hidden = true;
-    else renderToday(data.today);
+    else renderToday(data.today, data.history);
     show(screens[4]);
     el.doneHeading.focus();
   }
@@ -747,7 +901,7 @@
     try {
       const data = await api('GET', '?view=me');
       saveSession({ token: session.token, employee: data.employee });
-      startSale(data.today);
+      startSale(data.today, data.history);
     } catch (error) {
       if (error.status === 401) {
         saveSession(null);

@@ -244,3 +244,46 @@ h2 { margin: 0; font-size: 16px; }
 @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: .25; } }
 .sync-bar:not([hidden]) ~ .screen .sale-top { top: 40px; }
 .done-mark.is-offline { background: var(--amber-soft); color: var(--amber); }
+
+/* ---------- Meu dia (fechamento do caixa) ---------- */
+.day-strip {
+  display: flex; width: 100%; min-height: 48px; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 14px;
+  border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); color: var(--ink); font-size: 14px; font-weight: 600; text-align: left;
+  transition: border-color .15s, background-color .15s;
+}
+.day-strip:hover { border-color: var(--blue); }
+.day-strip-text { min-width: 0; font-variant-numeric: tabular-nums; }
+.day-strip-go { flex: 0 0 auto; color: var(--blue); font-weight: 700; }
+.day-strip.is-closed { border-color: #e9d4a6; background: var(--amber-soft); color: var(--amber); }
+.day-strip.is-closed .day-strip-go { color: var(--amber); }
+.screen-day { background: var(--surface); }
+.day-head { display: grid; gap: 2px; }
+#dayHeading:focus { outline: none; }
+#dayContent { display: grid; gap: 14px; }
+.day-alert { margin: 0; padding: 10px 12px; border-radius: 10px; background: var(--amber-soft); color: var(--amber); font-size: 14px; font-weight: 600; }
+.cash-card { display: grid; gap: 6px; padding: 18px; border-radius: var(--radius); background: var(--navy); color: #fff; }
+.cash-label { color: #c9d1f2; font-size: 14px; font-weight: 600; }
+.cash-value { font-size: 34px; line-height: 1.1; font-variant-numeric: tabular-nums; }
+.cash-card .day-status { justify-self: start; margin-top: 6px; }
+.cash-delivered { color: #fff; font-size: 15px; font-weight: 600; }
+.day-status {
+  display: inline-block; padding: 3px 9px; border-radius: 999px; background: var(--amber-soft); color: var(--amber);
+  font-size: 13px; font-weight: 700;
+}
+.day-status.is-conferido { background: var(--green-soft); color: var(--green); }
+.day-status.is-diferenca { background: #fdf0ef; color: var(--red); }
+.day-status.is-vazio { background: var(--canvas); color: var(--muted); }
+.day-list { margin: 0; }
+.day-list dd { display: grid; justify-items: end; font-variant-numeric: tabular-nums; }
+.day-note { color: var(--muted); font-size: 12px; font-weight: 500; }
+.day-list .day-total { background: var(--canvas); }
+.day-list .day-total dt { color: var(--ink); font-weight: 700; }
+.day-history-title { margin-top: 6px; }
+.day-history { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.day-history li { display: grid; gap: 6px; padding: 12px 14px; border: 1px solid var(--line); border-radius: var(--radius); }
+.day-history-top { display: flex; justify-content: space-between; gap: 12px; font-variant-numeric: tabular-nums; }
+.day-history-top span { color: var(--muted); font-weight: 600; }
+.day-history .day-status { justify-self: start; }
+.day-history .day-empty { border-style: dashed; color: var(--muted); }
+.screen-done .link-button { min-height: 44px; }
+#saleStatus { scroll-margin-bottom: 140px; }

@@ -63,13 +63,17 @@
         <span class="avatar avatar-light" id="sellerAvatar" aria-hidden="true">A</span>
         <div class="sale-top-text">
           <h1 id="saleHeading">Nova venda</h1>
-          <span class="sale-sub"><span id="sellerName">Funcionário</span> · <span id="todaySummary">Hoje: nenhuma venda</span></span>
+          <span class="sale-sub" id="sellerName">Funcionário</span>
         </div>
         <button class="switch-button" id="logoutButton" type="button">Trocar</button>
       </header>
 
       <form id="saleForm" novalidate>
         <div class="sale-body">
+          <button class="day-strip" id="todaySummary" type="button">
+            <span class="day-strip-text" id="todaySummaryText">Hoje: nenhuma venda</span>
+            <span class="day-strip-go">Meu dia ›</span>
+          </button>
           <section class="block" aria-labelledby="addressLabel">
             <label class="block-title" id="addressLabel" for="addressInput">Endereço</label>
             <input class="text-input" id="addressInput" type="text" maxlength="200" placeholder="Rua, número ou nome do cliente" autocomplete="street-address">
@@ -150,10 +154,34 @@
       <p class="muted" id="doneSheet"></p>
       <dl class="review" id="doneReview"></dl>
       <div class="today-tiles" id="todayTiles" hidden>
-        <div><span>Vendas hoje</span><strong id="todayCount">0</strong></div>
-        <div><span>Total hoje</span><strong id="todayTotal">R$ 0,00</strong></div>
+        <div><span>Dinheiro hoje</span><strong id="todayCash">R$ 0,00</strong></div>
+        <div><span>Total · <span id="todayCount">0</span></span><strong id="todayTotal">R$ 0,00</strong></div>
       </div>
+      <button class="link-button" id="doneDayButton" type="button">Ver o fechamento do dia</button>
       <button class="primary done-button" id="newSaleButton" type="button">Nova venda</button>
+    </section>
+
+    <!-- Meu dia: fechamento do caixa (somente leitura; quem confere é o admin no painel) -->
+    <section class="screen screen-day" id="screenDay" hidden aria-labelledby="dayHeading">
+      <button class="back" id="dayBack" type="button">Voltar para a venda</button>
+      <div class="day-head">
+        <h1 id="dayHeading" tabindex="-1">Meu dia</h1>
+        <p class="muted" id="dayDate"></p>
+      </div>
+      <p class="day-alert" id="dayQueue" role="status" hidden></p>
+      <p class="notice error" id="dayError" role="alert"></p>
+      <div id="dayContent">
+        <div class="cash-card">
+          <span class="cash-label" id="dayCashLabel">Dinheiro a devolver</span>
+          <strong class="cash-value" id="dayCash">R$ 0,00</strong>
+          <span class="cash-delivered" id="dayDelivered" hidden></span>
+          <span class="day-status" id="dayStatus"></span>
+        </div>
+        <dl class="review day-list" id="dayList"></dl>
+        <h2 class="block-title day-history-title">Últimos 7 dias</h2>
+        <ul class="day-history" id="dayHistory"></ul>
+      </div>
+      <button class="primary done-button" id="dayNewSale" type="button">Nova venda</button>
     </section>
   </main>
 
