@@ -7,7 +7,8 @@
   const QUEUE_KEY = 'gelobb-vendas-fila';
   const ACCESS_KEY = 'gelobb-vendas-acessos';
   const EMPLOYEES_KEY = 'gelobb-vendas-funcionarios';
-  const PAYMENT_LABELS = { dinheiro: 'Dinheiro', pix: 'PIX', cartao: 'Cartão', a_receber: 'A receber', boleto: 'Boleto' };
+  // Escrita igual à da planilha de vendas (api/_lib/sales.js, PAYMENTS).
+  const PAYMENT_LABELS = { dinheiro: 'DINHEIRO', pix: 'PIX', cartao: 'CARTÃO', a_receber: 'Á RECEBER', boleto: 'BOLETO' };
   const AVATAR_COLORS = ['#2741b5', '#1f7a4f', '#8a5a00', '#7a2fb5', '#b42318', '#0f6f86', '#5d6676'];
   const money = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' });
   const $ = id => document.getElementById(id);
