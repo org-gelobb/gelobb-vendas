@@ -1,6 +1,6 @@
 // Service worker do app de vendas: guarda os arquivos do app para ele abrir sem internet.
 // As chamadas para /api/ nunca passam pelo cache.
-const CACHE = 'gelobb-vendas-v1';
+const CACHE = 'gelobb-vendas-v2';
 const SHELL = ['/', '/index.html', '/styles.css', '/app.js', '/logo-gelo-bb.png', '/manifest.webmanifest'];
 
 self.addEventListener('install', event => {

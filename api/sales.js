@@ -13,7 +13,10 @@ const {
   todayInSaoPaulo,
   addDays,
   parseSaleInput,
-  saleTotal,
+  CLOSING_COLUMNS,
+  summarizeDay,
+  publicClosing,
+  missingTable,
   syncSaleToSheet,
   publicSale,
   handleFailure
@@ -34,22 +37,57 @@ async function getEmployeeFromSession(request, client) {
   return data;
 }
 
-async function todaySummary(client, employee) {
+// Fechamento do vendedor: hoje e os 7 dias anteriores (a mesma janela em que ele pode lançar
+// venda com data para trás). today mantém count, total e recent para versões antigas do app.
+async function dayReport(client, employee) {
   const today = todayInSaoPaulo();
-  const { data, error } = await client
+  const from = addDays(today, -EMPLOYEE_BACKDATE_DAYS);
+  const { data: sales, error } = await client
     .from('sales')
     .select(SALE_COLUMNS)
     .eq('employee_id', employee.id)
-    .eq('sale_date', today)
+    .gte('sale_date', from)
+    .lte('sale_date', today)
     .order('created_at', { ascending: false })
-    .limit(200);
+    .limit(2000);
   if (error) throw error;
-  return {
-    date: today,
-    count: data.length,
-    total: Math.round(data.reduce((sum, sale) => sum + saleTotal(sale), 0) * 100) / 100,
-    recent: data.slice(0, 5).map(publicSale)
+
+  const closings = new Map();
+  const { data: closingRows, error: closingError } = await client
+    .from('sales_closings')
+    .select(CLOSING_COLUMNS)
+    .eq('employee_id', employee.id)
+    .gte('closing_date', from)
+    .lte('closing_date', today);
+  // Sem a migração do fechamento, o app continua funcionando, só sem a conferência.
+  if (closingError && !missingTable(closingError)) throw closingError;
+  (closingRows || []).forEach(row => closings.set(row.closing_date, row));
+
+  const day = date => {
+    const daySales = sales.filter(sale => sale.sale_date === date);
+    return { date, ...summarizeDay(daySales), closing: publicClosing(closings.get(date)), sales: daySales };
   };
+  const { sales: todaySales, ...todayInfo } = day(today);
+  const history = [];
+  for (let offset = 1; offset <= EMPLOYEE_BACKDATE_DAYS; offset++) {
+    const { sales: daySales, ...info } = day(addDays(today, -offset));
+    if (daySales.length || closings.has(info.date)) history.push(info);
+  }
+  return { today: { ...todayInfo, recent: todaySales.slice(0, 5).map(publicSale) }, history };
+}
+
+async function closedDay(client, employeeId, date) {
+  const { data, error } = await client
+    .from('sales_closings')
+    .select('id')
+    .eq('employee_id', employeeId)
+    .eq('closing_date', date)
+    .maybeSingle();
+  if (error) {
+    if (missingTable(error)) return false;
+    throw error;
+  }
+  return Boolean(data);
 }
 
 async function login(response, client, body) {
@@ -95,7 +133,7 @@ async function login(response, client, body) {
   response.status(200).json({
     token: signSession(employee),
     employee: { id: employee.id, name: employee.name },
-    today: await todaySummary(client, employee)
+    ...(await dayReport(client, employee))
   });
 }
 
@@ -119,7 +157,7 @@ async function registerSale(response, client, employee, body) {
       return;
     }
     const synced = existing.sheet_status === 'synced' ? existing : await syncSaleToSheet(client, existing);
-    response.status(200).json({ sale: publicSale(synced), today: await todaySummary(client, employee) });
+    response.status(200).json({ sale: publicSale(synced), ...(await dayReport(client, employee)) });
     return;
   }
 
@@ -133,6 +171,10 @@ async function registerSale(response, client, employee, body) {
     sendError(response, 400, `A data da venda deve ser de hoje ou dos últimos ${EMPLOYEE_BACKDATE_DAYS} dias.`);
     return;
   }
+  if (await closedDay(client, employee.id, parsed.sale.sale_date)) {
+    sendError(response, 409, `O dia ${parsed.sale.sale_date.split('-').reverse().join('/')} já foi fechado. Fale com o admin.`);
+    return;
+  }
 
   const { data: inserted, error } = await client
     .from('sales')
@@ -142,7 +184,7 @@ async function registerSale(response, client, employee, body) {
   if (error) throw error;
 
   const synced = await syncSaleToSheet(client, inserted);
-  response.status(201).json({ sale: publicSale(synced), today: await todaySummary(client, employee) });
+  response.status(201).json({ sale: publicSale(synced), ...(await dayReport(client, employee)) });
 }
 
 module.exports = async function handler(request, response) {
@@ -185,7 +227,7 @@ module.exports = async function handler(request, response) {
     }
 
     if (request.method === 'GET' && view === 'me') {
-      response.status(200).json({ employee: { id: employee.id, name: employee.name }, today: await todaySummary(client, employee) });
+      response.status(200).json({ employee: { id: employee.id, name: employee.name }, ...(await dayReport(client, employee)) });
       return;
     }
     if (request.method === 'POST' && body.action === 'sale') {
