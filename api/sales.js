@@ -19,6 +19,7 @@ const {
   missingTable,
   syncSaleToSheet,
   publicSale,
+  employeeDirectory,
   handleFailure
 } = require('./_lib/sales');
 
@@ -27,14 +28,11 @@ const EMPLOYEE_BACKDATE_DAYS = 7;
 async function getEmployeeFromSession(request, client) {
   const claims = readSession(request);
   if (!claims) return null;
-  const { data, error } = await client
-    .from('sales_employees')
-    .select('id, name, active, session_version')
-    .eq('id', claims.sub)
-    .maybeSingle();
-  if (error) throw error;
-  if (!data || !data.active || data.session_version !== claims.v) return null;
-  return data;
+  // O nome vem da Pessoa (painel): quem foi desativado ou arquivado não entra mais.
+  const directory = await employeeDirectory(client);
+  const data = directory.find(entry => entry.id === claims.sub);
+  if (!data || !data.shown || data.sessionVersion !== claims.v) return null;
+  return { id: data.id, name: data.name, session_version: data.sessionVersion };
 }
 
 // Fechamento do vendedor: hoje e os 7 dias anteriores (a mesma janela em que ele pode lançar
@@ -111,9 +109,11 @@ async function login(response, client, body) {
     return;
   }
 
+  const directory = await employeeDirectory(client);
+  const entry = directory.find(item => item.id === employeeId);
   const employee = {
     id: employeeId,
-    name: attempt.employee_name,
+    name: entry ? entry.name : attempt.employee_name,
     session_version: attempt.employee_session_version
   };
 
@@ -204,13 +204,12 @@ module.exports = async function handler(request, response) {
     const view = request.query && typeof request.query.view === 'string' ? request.query.view : '';
 
     if (request.method === 'GET' && view === 'employees') {
-      const { data, error } = await client
-        .from('sales_employees')
-        .select('id, name')
-        .eq('active', true)
-        .order('name');
-      if (error) throw error;
-      response.status(200).json({ employees: data });
+      const directory = await employeeDirectory(client);
+      const employees = directory
+        .filter(entry => entry.shown)
+        .map(entry => ({ id: entry.id, name: entry.name }))
+        .sort((a, b) => a.name.localeCompare(b.name, 'pt-BR'));
+      response.status(200).json({ employees });
       return;
     }
 
