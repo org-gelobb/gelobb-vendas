@@ -17,7 +17,6 @@ const {
   summarizeDay,
   publicClosing,
   missingTable,
-  syncSaleToSheet,
   publicSale,
   employeeDirectory,
   handleFailure
@@ -156,8 +155,7 @@ async function registerSale(response, client, employee, body) {
       sendError(response, 409, 'Atualize a página e tente novamente.');
       return;
     }
-    const synced = existing.sheet_status === 'synced' ? existing : await syncSaleToSheet(client, existing);
-    response.status(200).json({ sale: publicSale(synced), ...(await dayReport(client, employee)) });
+    response.status(200).json({ sale: publicSale(existing), ...(await dayReport(client, employee)) });
     return;
   }
 
@@ -183,8 +181,9 @@ async function registerSale(response, client, employee, body) {
     .single();
   if (error) throw error;
 
-  const synced = await syncSaleToSheet(client, inserted);
-  response.status(201).json({ sale: publicSale(synced), ...(await dayReport(client, employee)) });
+  // O backup na planilha não faz parte desta requisição: o banco põe a venda na fila (trigger) e o
+  // worker do painel grava na planilha, com nova tentativa se falhar.
+  response.status(201).json({ sale: publicSale(inserted), ...(await dayReport(client, employee)) });
 }
 
 module.exports = async function handler(request, response) {

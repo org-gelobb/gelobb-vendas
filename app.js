@@ -880,7 +880,7 @@
       ? 'Sem internet agora. A venda fica no celular e vai para a planilha sozinha quando a conexão voltar.'
       : data.sale.sheetStatus === 'synced'
         ? `Já está na planilha (${data.sale.sheetTab || 'aba do mês'}).`
-        : 'Venda salva. A planilha será atualizada pelo administrador.';
+        : 'Venda salva. O backup na planilha é automático.';
     if (offline) el.todayTiles.hidden = true;
     else renderToday(data.today, data.history);
     show(screens[4]);
