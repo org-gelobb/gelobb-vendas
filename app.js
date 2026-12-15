@@ -7,6 +7,7 @@
   const QUEUE_KEY = 'gelobb-vendas-fila';
   const ACCESS_KEY = 'gelobb-vendas-acessos';
   const EMPLOYEES_KEY = 'gelobb-vendas-funcionarios';
+  const CATALOG_KEY = 'gelobb-vendas-produtos';
   // Escrita igual à da planilha de vendas (api/_lib/sales.js, PAYMENTS).
   const PAYMENT_LABELS = { dinheiro: 'DINHEIRO', pix: 'PIX', cartao: 'CARTÃO', a_receber: 'Á RECEBER', boleto: 'BOLETO' };
   const AVATAR_COLORS = ['#2741b5', '#1f7a4f', '#8a5a00', '#7a2fb5', '#b42318', '#0f6f86', '#5d6676'];
@@ -21,6 +22,8 @@
     sellerAvatar: $('sellerAvatar'), sellerName: $('sellerName'), todaySummary: $('todaySummary'), todaySummaryText: $('todaySummaryText'), logoutButton: $('logoutButton'),
     dayCashLabel: $('dayCashLabel'), dayDelivered: $('dayDelivered'),
     saleForm: $('saleForm'), address: $('addressInput'), portaria: $('portariaToggle'),
+    productList: $('productList'), productEmpty: $('productEmpty'), addProduct: $('addProduct'), addProductButton: $('addProductButton'),
+    productPicker: $('productPicker'), productSearch: $('productSearch'), productResults: $('productResults'),
     notes: $('notesInput'), date: $('dateInput'), more: document.querySelector('.more'),
     saleStatus: $('saleStatus'), saleSummary: $('saleSummary'), totalValue: $('totalValue'), nextButton: $('nextButton'),
     doneHeading: $('doneHeading'), doneSheet: $('doneSheet'), doneReview: $('doneReview'),
@@ -30,12 +33,13 @@
     dayHistory: $('dayHistory'), dayNewSale: $('dayNewSale'),
     doneMark: document.querySelector('.done-mark'), syncBar: $('syncBar'), syncText: $('syncText')
   };
-  const products = {
-    ice: { name: 'Gelo', unit: 'Sacos', card: $('iceCard'), qty: $('iceQty'), sub: $('iceSub'), price: $('icePrice'), quick: $('iceQuick'), wrap: $('iceUnitWrap'), input: $('iceUnit'), defaults: [6, 7, 8, 10] },
-    water: { name: 'Água', unit: 'Unidades', card: $('waterCard'), qty: $('waterQty'), sub: $('waterSub'), price: $('waterPrice'), quick: $('waterQuick'), wrap: $('waterUnitWrap'), input: $('waterUnit'), defaults: [15] }
-  };
+  // Produtos da tela de venda: vêm da API (login e atualização) e ficam guardados no celular para
+  // funcionar sem internet. cards: um cartão por produto mostrado na venda (id do produto → partes do cartão).
+  let catalog = [];
+  const cards = new Map();
 
   let session = readSession();
+  catalog = (() => { const saved = readJson(CATALOG_KEY, []); return Array.isArray(saved) ? saved : []; })();
   let chosenEmployee = null;
   let pin = '';
   let clientRef = newRef();
@@ -227,11 +231,16 @@
   }
 
   async function sendQueued(item) {
+    // Venda guardada por uma versão antiga do app (gelo e água em campos fixos): não tem lista de produtos.
+    if (!Array.isArray(item.sale.items)) {
+      const error = new Error('Esta venda foi guardada por uma versão antiga do app e não pode ser enviada. Descarte e lance de novo.');
+      updateQueued(item.clientRef, { error: error.message, closed: false });
+      return { failed: true, error };
+    }
     try {
       const data = await api('POST', '', { action: 'sale', clientRef: item.clientRef, ...item.sale }, item.token);
       removeQueued(item.clientRef);
-      if (item.sale.iceQty) rememberPrice('ice', item.sale.iceUnit);
-      if (item.sale.waterQty) rememberPrice('water', item.sale.waterUnit);
+      item.sale.items.forEach(line => rememberPrice(line.productId, line.unitPrice));
       if (session && session.employee.id === item.employee.id) renderToday(data.today, data.history);
       return { ok: true, data };
     } catch (error) {
@@ -404,7 +413,7 @@
         // Vendas guardadas com uma sessão antiga deste funcionário passam a usar a nova.
         writeQueue(readQueue().map(item => item.employee.id === data.employee.id ? { ...item, token: data.token, needsLogin: false } : item));
       }
-      startSale(data.today, data.history);
+      startSale(data.today, data.history, data.products);
       flushQueue();
     } catch (error) {
       el.pinStatus.textContent = error.message;
@@ -433,7 +442,7 @@
 
   function saleHasData() {
     const sale = currentSale();
-    return Boolean(el.address.value.trim() || sale.iceQty || sale.waterQty || sale.payment);
+    return Boolean(el.address.value.trim() || sale.items.length || sale.payment);
   }
 
   function logout() {
@@ -604,43 +613,170 @@
     return checked ? checked.value : '';
   }
 
+  // Valores usados por último neste aparelho, por produto: { [id do produto]: [valor, ...] }.
   function readPrices() {
     try { return JSON.parse(localStorage.getItem(PRICES_KEY) || '{}') || {}; } catch { return {}; }
   }
 
-  function rememberPrice(kind, value) {
+  function rememberPrice(productId, value) {
+    if (!(value > 0)) return;
     const prices = readPrices();
-    const list = (Array.isArray(prices[kind]) ? prices[kind] : []).filter(item => item !== value);
-    prices[kind] = [value, ...list].slice(0, 4);
+    const list = (Array.isArray(prices[productId]) ? prices[productId] : []).filter(item => item !== value);
+    prices[productId] = [value, ...list].slice(0, 4);
     localStorage.setItem(PRICES_KEY, JSON.stringify(prices));
   }
 
-  function savedPrices(kind) {
-    const saved = readPrices()[kind];
+  function savedPrices(productId) {
+    const saved = readPrices()[productId];
     return Array.isArray(saved) ? saved.filter(value => value > 0) : [];
   }
 
-  function quickValues(kind) {
-    return Array.from(new Set([...savedPrices(kind), ...products[kind].defaults])).slice(0, 4);
+  // Valores rápidos: os últimos usados e o preço sugerido do produto (cadastrado no painel).
+  function quickValues(product) {
+    const suggested = product.defaultPrice > 0 ? [product.defaultPrice] : [];
+    return Array.from(new Set([...savedPrices(product.id), ...suggested])).slice(0, 4);
   }
 
-  function renderQuick(kind) {
-    const item = products[kind];
-    const current = parseMoney(item.input.value);
-    const values = quickValues(kind);
-    const isOther = item.wrap.dataset.other === '1' || (current > 0 && !values.includes(current));
-    item.quick.replaceChildren();
+  function loadCatalog(list) {
+    if (!Array.isArray(list) || !list.length) return;
+    catalog = list;
+    writeJson(CATALOG_KEY, list);
+  }
+
+  const searchKey = text => String(text || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+  const capitalize = text => (text ? text.charAt(0).toLocaleUpperCase('pt-BR') + text.slice(1) : '');
+  const productName = productId => {
+    const product = catalog.find(entry => entry.id === productId);
+    return product ? product.name : 'Produto';
+  };
+
+  // Cartão de um produto na tela de venda: nome, quantidade (− e +) e, com quantidade, o valor de cada unidade.
+  function addCard(product) {
+    if (cards.has(product.id)) return cards.get(product.id);
+    const make = (tag, className, text) => {
+      const node = document.createElement(tag);
+      if (className) node.className = className;
+      if (text !== undefined) node.textContent = text;
+      return node;
+    };
+    const stepper = (delta, symbol, label) => {
+      const button = make('button', `round ${delta < 0 ? 'minus' : 'plus'}`, symbol);
+      button.type = 'button';
+      button.dataset.step = product.id;
+      button.dataset.delta = String(delta);
+      button.setAttribute('aria-label', `${label} ${product.name}`);
+      return button;
+    };
+    const card = make('div', 'product');
+    card.dataset.productId = product.id;
+    const row = make('div', 'product-row');
+    const text = make('div', 'product-text');
+    const sub = make('span', '', capitalize(product.unitPlural));
+    text.append(make('strong', '', product.name), sub);
+    const qty = make('input', 'qty');
+    qty.type = 'number'; qty.inputMode = 'numeric'; qty.min = '0'; qty.max = '100000'; qty.value = '0';
+    qty.setAttribute('aria-label', `Quantidade de ${product.name} (${product.unitPlural})`);
+    row.append(text, stepper(-1, '−', 'Diminuir'), qty, stepper(1, '+', 'Aumentar'));
+    const price = make('div', 'price');
+    price.hidden = true;
+    const quick = make('div', 'quick');
+    quick.setAttribute('role', 'group');
+    quick.setAttribute('aria-label', `Valores rápidos de ${product.name}`);
+    const wrap = make('span', 'money-input');
+    wrap.hidden = true;
+    const input = make('input');
+    input.type = 'text'; input.inputMode = 'decimal'; input.placeholder = '0,00'; input.autocomplete = 'off';
+    input.setAttribute('aria-label', `Outro valor de ${product.name}`);
+    const currency = make('span', '', 'R$');
+    currency.setAttribute('aria-hidden', 'true');
+    wrap.append(currency, input);
+    price.append(make('span', 'price-label', `Valor de cada ${product.unit}`), quick, wrap);
+    card.append(row, price);
+    el.productList.append(card);
+    const parts = { product, card, qty, sub, price, quick, wrap, input, unitLabel: capitalize(product.unitPlural) };
+    cards.set(product.id, parts);
+    return parts;
+  }
+
+  // Monta a lista da venda: os produtos em destaque; os outros entram por "+ Adicionar produto".
+  // Sem nenhum em destaque, mostra os dois primeiros do cadastro.
+  function renderProducts() {
+    cards.clear();
+    el.productList.replaceChildren();
+    const featured = catalog.filter(product => product.featured);
+    const shown = featured.length ? featured : catalog.slice(0, 2);
+    shown.forEach(addCard);
+    el.productEmpty.hidden = catalog.length > 0;
+    el.addProduct.hidden = catalog.length <= shown.length;
+    closePicker();
+  }
+
+  function closePicker() {
+    el.productPicker.hidden = true;
+    el.productSearch.value = '';
+    el.addProductButton.setAttribute('aria-expanded', 'false');
+  }
+
+  function renderPickerResults() {
+    const term = searchKey(el.productSearch.value).trim();
+    const found = catalog.filter(product => !cards.has(product.id) && (!term || searchKey(`${product.name} ${product.group}`).includes(term)));
+    el.productResults.replaceChildren();
+    if (!found.length) {
+      const empty = document.createElement('li');
+      empty.className = 'picker-empty';
+      const inSale = term && catalog.some(product => cards.has(product.id) && searchKey(`${product.name} ${product.group}`).includes(term));
+      empty.textContent = inSale ? 'Esse produto já está na venda.' : term ? 'Nenhum produto encontrado.' : 'Todos os produtos já estão na venda.';
+      el.productResults.append(empty);
+      return;
+    }
+    found.slice(0, 30).forEach(product => {
+      const item = document.createElement('li');
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.dataset.productId = product.id;
+      button.textContent = product.group ? `${product.name} · ${product.group}` : product.name;
+      item.append(button);
+      el.productResults.append(item);
+    });
+  }
+
+  el.addProductButton.addEventListener('click', () => {
+    const open = el.productPicker.hidden;
+    el.productPicker.hidden = !open;
+    el.addProductButton.setAttribute('aria-expanded', String(open));
+    if (open) {
+      renderPickerResults();
+      el.productPicker.scrollIntoView({ block: 'center', behavior: 'smooth' });
+      el.productSearch.focus({ preventScroll: true });
+    }
+  });
+  el.productSearch.addEventListener('input', renderPickerResults);
+  el.productResults.addEventListener('click', event => {
+    const button = event.target.closest('[data-product-id]');
+    const product = button && catalog.find(entry => entry.id === button.dataset.productId);
+    if (!product) return;
+    const card = addCard(product);
+    closePicker();
+    setQty(card, 1);
+    card.card.scrollIntoView({ block: 'center', behavior: 'smooth' });
+  });
+
+  function renderQuick(card) {
+    const current = parseMoney(card.input.value);
+    const values = quickValues(card.product);
+    const isOther = card.wrap.dataset.other === '1' || (current > 0 && !values.includes(current));
+    card.quick.replaceChildren();
     values.forEach(value => {
       const button = document.createElement('button');
       button.type = 'button';
       button.textContent = money.format(value);
       button.setAttribute('aria-pressed', String(!isOther && current === value));
       button.addEventListener('click', () => {
-        item.wrap.dataset.other = '';
-        item.input.value = formatMoneyInput(value);
+        card.wrap.dataset.other = '';
+        card.input.value = formatMoneyInput(value);
         refresh();
       });
-      item.quick.append(button);
+      card.quick.append(button);
     });
     const other = document.createElement('button');
     other.type = 'button';
@@ -648,13 +784,13 @@
     other.textContent = 'Outro';
     other.setAttribute('aria-pressed', String(isOther));
     other.addEventListener('click', () => {
-      item.wrap.dataset.other = '1';
-      item.input.value = '';
+      card.wrap.dataset.other = '1';
+      card.input.value = '';
       refresh();
-      item.input.focus();
+      card.input.focus();
     });
-    item.quick.append(other);
-    item.wrap.hidden = !isOther;
+    card.quick.append(other);
+    card.wrap.hidden = !isOther;
   }
 
   function qtyValue(input) {
@@ -667,14 +803,14 @@
   }
 
   function currentSale() {
-    const iceQty = qtyValue(products.ice.qty);
-    const waterQty = qtyValue(products.water.qty);
+    const items = [];
+    cards.forEach(card => {
+      const qty = qtyValue(card.qty);
+      if (qty) items.push({ productId: card.product.id, qty, unitPrice: parseMoney(card.input.value) });
+    });
     return {
       address: isPortaria() ? 'Portaria' : el.address.value.trim(),
-      iceQty,
-      iceUnit: iceQty ? parseMoney(products.ice.input.value) : 0,
-      waterQty,
-      waterUnit: waterQty ? parseMoney(products.water.input.value) : 0,
+      items,
       payment: payment(),
       notes: el.notes.value.trim(),
       saleDate: el.date.value || todayIso()
@@ -682,16 +818,19 @@
   }
 
   function saleTotal(sale) {
-    const ice = sale.iceQty > 0 && sale.iceUnit > 0 ? sale.iceQty * sale.iceUnit : 0;
-    const water = sale.waterQty > 0 && sale.waterUnit > 0 ? sale.waterQty * sale.waterUnit : 0;
-    return Math.round((ice + water) * 100) / 100;
+    const total = (Array.isArray(sale.items) ? sale.items : [])
+      .reduce((sum, item) => sum + (item.qty > 0 && item.unitPrice > 0 ? item.qty * item.unitPrice : 0), 0);
+    return Math.round(total * 100) / 100;
   }
 
   // O que ainda falta para registrar a venda: [mensagem, campo a focar].
   function missing(sale) {
-    if (!sale.iceQty && !sale.waterQty) return ['Adicione um produto', products.ice.card.querySelector('.plus')];
-    if (sale.iceQty && !(sale.iceUnit > 0)) return ['Escolha o valor do gelo', products.ice.quick.querySelector('button')];
-    if (sale.waterQty && !(sale.waterUnit > 0)) return ['Escolha o valor da água', products.water.quick.querySelector('button')];
+    if (!sale.items.length) return ['Adicione um produto', el.productList.querySelector('.plus') || el.addProductButton];
+    const unpriced = sale.items.find(item => !(item.unitPrice > 0));
+    if (unpriced) {
+      const card = cards.get(unpriced.productId);
+      return [`Escolha o valor de ${card.product.name}`, card.quick.querySelector('button')];
+    }
     if (!sale.payment) return ['Escolha o pagamento', el.saleForm.querySelector('input[name="payment"]')];
     if (!sale.address) return ['Informe o endereço', el.address];
     return null;
@@ -699,18 +838,15 @@
 
   function refresh() {
     const sale = currentSale();
-    Object.keys(products).forEach(kind => {
-      const item = products[kind];
-      const qty = kind === 'ice' ? sale.iceQty : sale.waterQty;
-      const unit = kind === 'ice' ? sale.iceUnit : sale.waterUnit;
-      item.card.classList.toggle('active', qty > 0);
-      item.price.hidden = qty === 0;
-      item.sub.textContent = qty && unit > 0 ? `${qty} × ${money.format(unit)}` : item.unit;
-      if (qty) renderQuick(kind);
+    cards.forEach(card => {
+      const qty = qtyValue(card.qty);
+      const unit = parseMoney(card.input.value);
+      card.card.classList.toggle('active', qty > 0);
+      card.price.hidden = qty === 0;
+      card.sub.textContent = qty && unit > 0 ? `${qty} × ${money.format(unit)}` : card.unitLabel;
+      if (qty) renderQuick(card);
     });
-    const parts = [];
-    if (sale.iceQty) parts.push(`${sale.iceQty} gelo`);
-    if (sale.waterQty) parts.push(`${sale.waterQty} água`);
+    const parts = sale.items.map(item => `${item.qty} ${productName(item.productId)}`);
     el.saleSummary.textContent = parts.length ? parts.join(' + ') : 'Total';
     const total = money.format(saleTotal(sale));
     if (el.totalValue.textContent !== total) {
@@ -722,20 +858,19 @@
     el.nextButton.classList.toggle('incomplete', Boolean(need));
   }
 
-  function setQty(kind, value) {
-    const item = products[kind];
-    const before = qtyValue(item.qty);
+  function setQty(card, value) {
+    const before = qtyValue(card.qty);
     const next = Math.max(0, Math.min(100000, value));
-    item.qty.value = String(next);
-    if (before === 0 && next > 0 && !(parseMoney(item.input.value) > 0)) {
-      const last = savedPrices(kind)[0];
-      if (last) item.input.value = formatMoneyInput(last);
+    card.qty.value = String(next);
+    if (before === 0 && next > 0 && !(parseMoney(card.input.value) > 0)) {
+      const last = savedPrices(card.product.id)[0] || (card.product.defaultPrice > 0 ? card.product.defaultPrice : 0);
+      if (last) card.input.value = formatMoneyInput(last);
     }
     if (next === 0) {
-      item.input.value = '';
-      item.wrap.dataset.other = '';
+      card.input.value = '';
+      card.wrap.dataset.other = '';
     }
-    bump(item.qty);
+    bump(card.qty);
     el.saleStatus.textContent = '';
     refresh();
   }
@@ -744,8 +879,7 @@
     const rows = [
       ['Funcionário', session ? session.employee.name : ''],
       ['Endereço', sale.address],
-      sale.iceQty ? ['Gelo', `${sale.iceQty} × ${money.format(sale.iceUnit)}`] : null,
-      sale.waterQty ? ['Água', `${sale.waterQty} × ${money.format(sale.waterUnit)}`] : null,
+      ...(Array.isArray(sale.items) ? sale.items : []).map(item => [productName(item.productId), `${item.qty} × ${money.format(item.unitPrice)} = ${money.format(item.qty * item.unitPrice)}`]),
       sale.payment ? ['Pagamento', PAYMENT_LABELS[sale.payment]] : null,
       ['Data', formatDate(sale.saleDate)],
       sale.notes ? ['Observação', sale.notes] : null,
@@ -771,11 +905,7 @@
 
   function resetSale() {
     el.saleForm.reset();
-    Object.values(products).forEach(item => {
-      item.qty.value = '0';
-      item.input.value = '';
-      item.wrap.dataset.other = '';
-    });
+    renderProducts();
     setPortaria(false);
     el.more.open = false;
     el.date.max = todayIso();
@@ -787,8 +917,9 @@
     window.scrollTo(0, 0);
   }
 
-  function startSale(today, history) {
+  function startSale(today, history, products) {
     const name = session.employee.name;
+    loadCatalog(products);
     paintAvatar(el.sellerAvatar, name);
     el.sellerName.textContent = name;
     renderToday(today, history);
@@ -802,37 +933,39 @@
     el.saleStatus.textContent = '';
     refresh();
   });
+  const cardOf = node => {
+    const holder = node.closest('.product');
+    return holder ? cards.get(holder.dataset.productId) : null;
+  };
   el.saleForm.addEventListener('click', event => {
     const button = event.target.closest('[data-step]');
-    if (!button) return;
-    const kind = button.dataset.step;
-    setQty(kind, qtyValue(products[kind].qty) + Number(button.dataset.delta));
+    const card = button && cards.get(button.dataset.step);
+    if (card) setQty(card, qtyValue(card.qty) + Number(button.dataset.delta));
   });
   el.saleForm.addEventListener('change', event => {
     if (event.target.name === 'payment') refresh();
-    if (event.target === products.ice.qty || event.target === products.water.qty) {
-      const kind = event.target === products.ice.qty ? 'ice' : 'water';
-      setQty(kind, qtyValue(event.target));
-    }
+    const card = event.target.classList.contains('qty') ? cardOf(event.target) : null;
+    if (card) setQty(card, qtyValue(event.target));
   });
   el.saleForm.addEventListener('input', event => {
     el.saleStatus.textContent = '';
-    if (event.target === products.ice.input || event.target === products.water.input || event.target === el.address) {
+    if (event.target === el.address || event.target.closest('.money-input')) {
       const sale = currentSale();
       el.totalValue.textContent = money.format(saleTotal(sale));
       const need = missing(sale);
       el.nextButton.textContent = need ? need[0] : 'Registrar venda';
       el.nextButton.classList.toggle('incomplete', Boolean(need));
-      Object.values(products).forEach(item => {
-        const qty = qtyValue(item.qty), unit = parseMoney(item.input.value);
-        item.sub.textContent = qty && unit > 0 ? `${qty} × ${money.format(unit)}` : item.unit;
+      cards.forEach(card => {
+        const qty = qtyValue(card.qty), unit = parseMoney(card.input.value);
+        card.sub.textContent = qty && unit > 0 ? `${qty} × ${money.format(unit)}` : card.unitLabel;
       });
     }
   });
-  Object.values(products).forEach(item => item.input.addEventListener('blur', () => {
-    const value = parseMoney(item.input.value);
-    if (value > 0) item.input.value = formatMoneyInput(value);
-  }));
+  el.saleForm.addEventListener('focusout', event => {
+    if (!event.target.closest('.money-input')) return;
+    const value = parseMoney(event.target.value);
+    if (value > 0) event.target.value = formatMoneyInput(value);
+  });
 
   el.saleForm.addEventListener('submit', async event => {
     event.preventDefault();
@@ -879,7 +1012,7 @@
     el.doneSheet.textContent = offline
       ? 'Sem internet agora. A venda fica no celular e vai para a planilha sozinha quando a conexão voltar.'
       : data.sale.sheetStatus === 'synced'
-        ? `Já está na planilha (${data.sale.sheetTab || 'aba do mês'}).`
+        ? 'Já está na planilha.'
         : 'Venda salva. O backup na planilha é automático.';
     if (offline) el.todayTiles.hidden = true;
     else renderToday(data.today, data.history);
@@ -901,7 +1034,7 @@
     try {
       const data = await api('GET', '?view=me');
       saveSession({ token: session.token, employee: data.employee });
-      startSale(data.today, data.history);
+      startSale(data.today, data.history, data.products);
     } catch (error) {
       if (error.status === 401) {
         saveSession(null);

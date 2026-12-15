@@ -85,30 +85,13 @@
 
           <section class="block" aria-labelledby="productsLabel">
             <h2 class="block-title" id="productsLabel">Produtos</h2>
-            <div class="product" id="iceCard" data-kind="ice">
-              <div class="product-row">
-                <div class="product-text"><strong>Gelo</strong><span id="iceSub">Sacos</span></div>
-                <button class="round minus" type="button" data-step="ice" data-delta="-1" aria-label="Diminuir gelo">−</button>
-                <input class="qty" id="iceQty" type="number" inputmode="numeric" min="0" max="100000" value="0" aria-label="Quantidade de gelo (sacos)">
-                <button class="round plus" type="button" data-step="ice" data-delta="1" aria-label="Aumentar gelo">+</button>
-              </div>
-              <div class="price" id="icePrice" hidden>
-                <span class="price-label">Valor de cada saco</span>
-                <div class="quick" id="iceQuick" role="group" aria-label="Valores rápidos do gelo"></div>
-                <span class="money-input" id="iceUnitWrap" hidden><span aria-hidden="true">R$</span><input id="iceUnit" type="text" inputmode="decimal" placeholder="0,00" autocomplete="off" aria-label="Outro valor do saco de gelo"></span>
-              </div>
-            </div>
-            <div class="product" id="waterCard" data-kind="water">
-              <div class="product-row">
-                <div class="product-text"><strong>Água</strong><span id="waterSub">Unidades</span></div>
-                <button class="round minus" type="button" data-step="water" data-delta="-1" aria-label="Diminuir água">−</button>
-                <input class="qty" id="waterQty" type="number" inputmode="numeric" min="0" max="100000" value="0" aria-label="Quantidade de água">
-                <button class="round plus" type="button" data-step="water" data-delta="1" aria-label="Aumentar água">+</button>
-              </div>
-              <div class="price" id="waterPrice" hidden>
-                <span class="price-label">Valor de cada unidade</span>
-                <div class="quick" id="waterQuick" role="group" aria-label="Valores rápidos da água"></div>
-                <span class="money-input" id="waterUnitWrap" hidden><span aria-hidden="true">R$</span><input id="waterUnit" type="text" inputmode="decimal" placeholder="0,00" autocomplete="off" aria-label="Outro valor da água"></span>
+            <div class="product-list" id="productList"></div>
+            <p class="notice" id="productEmpty" role="status" hidden>Os produtos ainda não foram carregados. Conecte à internet e entre de novo.</p>
+            <div class="add-product" id="addProduct" hidden>
+              <button class="link-button" id="addProductButton" type="button" aria-expanded="false" aria-controls="productPicker">+ Adicionar produto</button>
+              <div class="product-picker" id="productPicker" hidden>
+                <input class="text-input" id="productSearch" type="search" placeholder="Buscar produto" autocomplete="off" aria-label="Buscar produto">
+                <ul class="picker-list" id="productResults"></ul>
               </div>
             </div>
           </section>

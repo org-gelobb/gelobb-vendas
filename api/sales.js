@@ -13,6 +13,9 @@ const {
   todayInSaoPaulo,
   addDays,
   parseSaleInput,
+  loadProducts,
+  insertSales,
+  publicProduct,
   CLOSING_COLUMNS,
   summarizeDay,
   publicClosing,
@@ -71,6 +74,11 @@ async function dayReport(client, employee) {
     if (daySales.length || closings.has(info.date)) history.push(info);
   }
   return { today: { ...todayInfo, recent: todaySales.slice(0, 5).map(publicSale) }, history };
+}
+
+// Produtos ativos, na ordem do cadastro: a lista que o funcionário vê na tela de venda.
+async function activeProducts(client) {
+  return [...(await loadProducts(client)).values()].filter(product => product.active).map(publicProduct);
 }
 
 async function closedDay(client, employeeId, date) {
@@ -132,6 +140,7 @@ async function login(response, client, body) {
   response.status(200).json({
     token: signSession(employee),
     employee: { id: employee.id, name: employee.name },
+    products: await activeProducts(client),
     ...(await dayReport(client, employee))
   });
 }
@@ -159,7 +168,8 @@ async function registerSale(response, client, employee, body) {
     return;
   }
 
-  const parsed = parseSaleInput(body);
+  const products = await loadProducts(client);
+  const parsed = parseSaleInput(body, products);
   if (parsed.error) {
     sendError(response, 400, parsed.error);
     return;
@@ -174,16 +184,18 @@ async function registerSale(response, client, employee, body) {
     return;
   }
 
-  const { data: inserted, error } = await client
-    .from('sales')
-    .insert({ ...parsed.sale, client_ref: clientRef, employee_id: employee.id, seller_name: employee.name })
-    .select(SALE_COLUMNS)
-    .single();
+  // Venda e itens gravados juntos, numa transação só (função insert_sales do banco). Se o mesmo clientRef
+  // chegar de novo no meio do caminho, o banco devolve a venda que já existe.
+  const [saved] = await insertSales(client, [{
+    sale: { ...parsed.sale, client_ref: clientRef, employee_id: employee.id, seller_name: employee.name },
+    items: parsed.items
+  }]);
+  const { data: inserted, error } = await client.from('sales').select(SALE_COLUMNS).eq('id', saved.id).single();
   if (error) throw error;
 
   // O backup na planilha não faz parte desta requisição: o banco põe a venda na fila (trigger) e o
   // worker do painel grava na planilha, com nova tentativa se falhar.
-  response.status(201).json({ sale: publicSale(inserted), ...(await dayReport(client, employee)) });
+  response.status(saved.duplicate ? 200 : 201).json({ sale: publicSale(inserted), ...(await dayReport(client, employee)) });
 }
 
 module.exports = async function handler(request, response) {
@@ -224,8 +236,12 @@ module.exports = async function handler(request, response) {
       return;
     }
 
+    if (request.method === 'GET' && view === 'products') {
+      response.status(200).json({ products: await activeProducts(client) });
+      return;
+    }
     if (request.method === 'GET' && view === 'me') {
-      response.status(200).json({ employee: { id: employee.id, name: employee.name }, ...(await dayReport(client, employee)) });
+      response.status(200).json({ employee: { id: employee.id, name: employee.name }, products: await activeProducts(client), ...(await dayReport(client, employee)) });
       return;
     }
     if (request.method === 'POST' && body.action === 'sale') {
