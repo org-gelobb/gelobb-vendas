@@ -24,6 +24,7 @@ const {
   employeeDirectory,
   handleFailure
 } = require('./_lib/sales');
+const { recordAccess } = require('./_lib/audit');
 
 const EMPLOYEE_BACKDATE_DAYS = 7;
 
@@ -95,7 +96,7 @@ async function closedDay(client, employeeId, date) {
   return Boolean(data);
 }
 
-async function login(response, client, body) {
+async function login(request, response, client, body) {
   const employeeId = typeof body.employeeId === 'string' ? body.employeeId : '';
   const pin = typeof body.pin === 'string' ? body.pin : '';
   if (!uuidPattern.test(employeeId) || !validPin(pin)) {
@@ -108,10 +109,16 @@ async function login(response, client, body) {
   if (error) throw error;
   const attempt = Array.isArray(rows) ? rows[0] : rows;
   if (!attempt || attempt.result === 'missing') {
+    await recordAccess(client, request, { employeeId, action: 'login_blocked', meta: { reason: 'inativo' } });
     sendError(response, 401, 'Funcionário não encontrado ou desativado.');
     return;
   }
   if (attempt.result === 'locked') {
+    const lockedEntry = (await employeeDirectory(client)).find(item => item.id === employeeId);
+    await recordAccess(client, request, {
+      employeeId, name: lockedEntry && lockedEntry.name, personId: lockedEntry && lockedEntry.personId,
+      action: 'login_blocked', meta: { reason: 'bloqueado', lock_minutes: attempt.lock_minutes }
+    });
     sendError(response, 429, `Muitas tentativas erradas. Aguarde ${attempt.lock_minutes} minuto(s) ou peça ao administrador para redefinir seu PIN.`);
     return;
   }
@@ -124,7 +131,12 @@ async function login(response, client, body) {
     session_version: attempt.employee_session_version
   };
 
+  const who = { employeeId, name: employee.name, personId: entry && entry.personId };
   if (!verifyPin(pin, attempt.employee_pin_hash)) {
+    // Errou o PIN: registra qual funcionário errou e, se esta tentativa travou o acesso, o bloqueio.
+    await recordAccess(client, request, attempt.lock_minutes
+      ? { ...who, action: 'locked', meta: { lock_minutes: attempt.lock_minutes } }
+      : { ...who, action: 'login_failed', meta: { attempts_left: attempt.attempts_left } });
     sendError(response, 401, attempt.lock_minutes
       ? `PIN incorreto. Acesso bloqueado por ${attempt.lock_minutes} minutos.`
       : `PIN incorreto. Restam ${attempt.attempts_left} tentativa(s).`);
@@ -137,6 +149,7 @@ async function login(response, client, body) {
     .update({ failed_attempts: 0, locked_until: null, lock_strikes: 0 })
     .eq('id', employee.id);
   if (resetError) throw resetError;
+  await recordAccess(client, request, { ...who, action: 'login' });
   response.status(200).json({
     token: signSession(employee),
     employee: { id: employee.id, name: employee.name },
@@ -226,7 +239,7 @@ module.exports = async function handler(request, response) {
 
     const body = request.body && typeof request.body === 'object' && !Array.isArray(request.body) ? request.body : {};
     if (request.method === 'POST' && body.action === 'login') {
-      await login(response, client, body);
+      await login(request, response, client, body);
       return;
     }
 
